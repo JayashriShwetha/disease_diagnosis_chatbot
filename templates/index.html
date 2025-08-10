@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Disease Diagnosis Chatbot</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet"/>
+  <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet" />
+  <style>
+    body {
+      background: url("{{ url_for('static', filename='bg-health.gif') }}") no-repeat center center fixed;
+      background-size: cover;
+      font-family: 'Segoe UI', sans-serif;
+      animation: backgroundScroll 40s linear infinite;
+      overflow-x: hidden;
+    }
+
+    @keyframes backgroundScroll {
+      0% { background-position: 0% 50%; }
+      100% { background-position: 100% 50%; }
+    }
+
+    .dark-mode { background-color: #121212; color: #ffffff; }
+
+    .chat-container {
+      max-width: 700px;
+      margin: auto;
+      margin-top: 20px;
+      padding: 20px;
+      background: rgba(255, 255, 255, 0.9);
+      border-radius: 15px;
+      box-shadow: 0 0 15px rgba(0,0,0,0.2);
+    }
+
+    .dark-mode .chat-container {
+      background: rgba(30, 30, 30, 0.95);
+    }
+
+    .bot, .user {
+      padding: 12px 18px;
+      margin: 10px 0;
+      border-radius: 20px;
+      max-width: 80%;
+      animation: fadeIn 0.3s ease;
+    }
+
+    .bot { background-color: #e8f0fe; align-self: flex-start; }
+    .user { background-color: #4f46e5; color: white; align-self: flex-end; }
+
+    .dark-mode .bot { background-color: #333; }
+    .dark-mode .user { background-color: #6366f1; }
+
+    .chat-box {
+      display: flex;
+      flex-direction: column;
+      min-height: 200px;
+    }
+
+    .typing {
+      width: 60px;
+      height: 20px;
+      background: repeating-linear-gradient(90deg, #ccc 0 10px, #fff 10px 20px);
+      background-size: 200% 100%;
+      animation: typing 1s linear infinite;
+    }
+
+    @keyframes fadeIn {
+      from {opacity: 0;} to {opacity: 1;}
+    }
+
+    .select2-container--default .select2-selection--multiple {
+      border: 1px solid #ced4da;
+      border-radius: 8px;
+      padding: 5px;
+    }
+
+    #recommended-tests-box {
+      display: none;
+      animation: fadeIn 0.5s ease-in-out;
+      margin: 20px auto;
+      max-width: 700px;
+      background-color: #f1faff;
+      border: 2px solid #007BFF;
+      border-radius: 10px;
+      padding: 20px;
+      color: #333;
+      font-weight: bold;
+      box-shadow: 0 0 15px rgba(0, 0, 0, 0.1);
+    }
+
+    #recommended-tests-box h4 {
+      color: #007BFF;
+    }
+  </style>
+</head>
+<body>
+  <div class="container text-center mt-4">
+    <h2 class="fw-bold" style="color: #e4dddd;"> Disease Diagnosis Chatbot</h2>
+    <button onclick="toggleDarkMode()" class="btn btn-sm btn-dark float-end">🌓 Toggle Mode</button>
+  </div>
+
+  <div class="chat-container mt-3">
+    <div id="chat" class="chat-box"></div>
+
+    <div id="symptom-form" class="mt-4">
+      <label for="symptom-select" class="form-label">🩺 Select your symptoms:</label>
+      <select multiple class="form-select" id="symptom-select" style="width: 100%;">
+        {% for symptom in symptoms %}
+          <option value="{{ symptom }}">{{ symptom.replace('_', ' ').title() }}</option>
+        {% endfor %}
+      </select>
+      <button onclick="submitSymptoms()" class="btn btn-primary mt-3 w-100"> Submit Symptoms</button>
+    </div>
+
+    <div id="report-upload" class="mt-4" style="display: none;">
+      <label class="form-label">📄 Upload your test report (PNG or PDF):</label>
+      <input type="file" class="form-control" id="report-file" accept="image/png,application/pdf">
+      <button onclick="uploadReport()" class="btn btn-success mt-3 w-100">✅ Submit Report</button>
+    </div>
+  </div>
+
+  <!-- Recommended Tests Box -->
+  <div id="recommended-tests-box">
+    <h4>🔬 Recommended Medical Tests</h4>
+    <div id="recommended-tests-list"></div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+  <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
+
+  <script>
+    let selectedDisease = null;
+
+    function showMessage(content, sender = 'bot') {
+      const chat = document.getElementById('chat');
+      const msg = document.createElement('div');
+      msg.className = sender;
+      msg.innerHTML = sender === 'bot' ? `🤖 ${content}` : `🧑 ${content}`;
+      chat.appendChild(msg);
+      chat.scrollTop = chat.scrollHeight;
+    }
+
+    function showTyping() {
+      const chat = document.getElementById('chat');
+      const typing = document.createElement('div');
+      typing.className = 'bot typing';
+      typing.id = 'typing';
+      chat.appendChild(typing);
+      chat.scrollTop = chat.scrollHeight;
+    }
+
+    function removeTyping() {
+      const typing = document.getElementById('typing');
+      if (typing) typing.remove();
+    }
+
+    function submitSymptoms() {
+      const selectedOptions = Array.from(document.getElementById('symptom-select').selectedOptions);
+      const selected = selectedOptions.map(opt => opt.value);
+      const displayValues = selectedOptions.map(opt => opt.text);
+
+      if (selected.length === 0) {
+        alert('Please select at least one symptom.');
+        return;
+      }
+
+      showMessage(displayValues.join(', '), 'user');
+      showTyping();
+
+      fetch('/process_symptoms', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ symptoms: selected })
+      })
+      .then(res => res.json())
+      .then(data => {
+        removeTyping();
+        if (data.status === 'need_more') {
+          showMessage(`⚠️ ${data.message}`);
+          return;
+        }
+
+        selectedDisease = data.prediction;
+        showMessage(` Most likely disease: <b>${data.prediction}</b>`);
+        showMessage(` Matched Symptoms: ${data.match_count}`);
+        showMessage(` Recommended test(s): <i>${data.tests}</i>`);
+        showMessage(' Kindly upload your test report below for confirmation.');
+        document.getElementById('report-upload').style.display = 'block';
+
+        // Show recommended tests in highlighted box
+        const testBox = document.getElementById('recommended-tests-box');
+        const testList = document.getElementById('recommended-tests-list');
+        testList.innerHTML = data.tests
+          .split(',')
+          .map(test => `🧪 ${test.trim()}`)
+          .join('<br>');
+        testBox.style.display = 'block';
+      })
+      .catch(err => {
+        removeTyping();
+        showMessage('⚠️ Failed to process symptoms. Please try again.');
+        console.error(err);
+      });
+    }
+
+    function uploadReport() {
+      const fileInput = document.getElementById('report-file');
+      if (!fileInput.files[0]) {
+        alert('Please choose a file first!');
+        return;
+      }
+
+      const formData = new FormData();
+      formData.append('report', fileInput.files[0]);
+      formData.append('disease', selectedDisease);
+
+      showTyping();
+
+      fetch('/upload_report', {
+        method: 'POST',
+        body: formData
+      })
+      .then(res => res.json())
+      .then(data => {
+        removeTyping();
+        if (data.error) {
+          showMessage(`⚠️ ${data.error}`);
+          return;
+        }
+        showMessage(`✅ CNN result: ${data.confirmed ? 'abnormal (confirmed)' : 'normal (not confirmed)'}`);
+        data.summary.forEach(line => showMessage(`📌 ${line}`));
+        const resultText = data.confirmed
+          ? `✅ The disease <b>${selectedDisease}</b> is confirmed based on the report.`
+          : `❌ The report does not confirm <b>${selectedDisease}</b>.`;
+        showMessage(resultText);
+        fileInput.value = '';
+        document.getElementById('report-upload').style.display = 'none';
+      })
+      .catch(err => {
+        removeTyping();
+        showMessage('⚠️ Error uploading the report.');
+        console.error(err);
+      });
+    }
+
+    function toggleDarkMode() {
+      document.body.classList.toggle('dark-mode');
+    }
+
+    window.onload = () => {
+      $('#symptom-select').select2({ placeholder: "Type and select your symptoms", width: '100%' });
+      showMessage('👋 Hi! Please select your symptoms from the list to get started.');
+    };
+  </script>
+</body>
+</html>
